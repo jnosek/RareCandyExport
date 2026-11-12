@@ -1,27 +1,48 @@
+import argparse
 import csv
 import time
 from playwright.sync_api import sync_playwright
 
-def scrape_portfolio():
+
+def auto_scroll(page, link_selector, settle_rounds=4, pause_ms=1500):
+    """Scroll until no new card tiles load for `settle_rounds` passes in a row."""
+    count_js = f"() => document.querySelectorAll({link_selector!r}).length"
+    last, stable = -1, 0
+    while stable < settle_rounds:
+        page.mouse.wheel(0, 20000)
+        page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+        page.wait_for_timeout(pause_ms)
+        n = page.evaluate(count_js)
+        stable = stable + 1 if n == last else 0
+        last = n
+    print(f"🔽 Finished scrolling: {last} card tiles loaded.")
+
+
+def scrape_portfolio(game="pokemon", url="https://rarecandy.com/", headless=False,
+                     session_dir="./playwright_session", auto=False,
+                     csv_filename="tcgplayer_import_with_prices.csv"):
     with sync_playwright() as p:
         browser_context = p.chromium.launch_persistent_context(
-            user_data_dir="./playwright_session", 
-            headless=False
+            user_data_dir=session_dir,
+            headless=headless
         )
-        
+
         page = browser_context.new_page()
-        page.goto("https://rarecandy.com/")
-        
-        input("Did you login and load full page? (Press Enter when ready): ")
+        page.goto(url, wait_until="networkidle", timeout=60000)
+
+        if auto:
+            auto_scroll(page, "div.grid > div a[href*='/sets/']")
+        else:
+            input("Did you login and load full page? (Press Enter when ready): ")
 
         print("📊 Extracting all card data and prices from the fully loaded page...")
 
-        scraped_items = page.evaluate("""() => {
+        scraped_items = page.evaluate("""(game) => {
             const tiles = document.querySelectorAll("div.grid > div");
             const items = [];
-            
+
             tiles.forEach(tile => {
-                const link = tile.querySelector("a[href*='/pokemon/sets/']");
+                const link = tile.querySelector(`a[href*='/${game}/sets/']`);
                 if (!link) return;
                 
                 const href = link.getAttribute('href');
@@ -62,7 +83,7 @@ def scrape_portfolio():
                 });
             });
             return items;
-        }""")
+        }""", game)
 
         unique_cards = {}
         for item in scraped_items:
@@ -97,7 +118,6 @@ def scrape_portfolio():
         print(f"💰 Total Estimated Portfolio Value: ${total_portfolio_value:,.2f}")
         print("Writing to CSV...")
 
-        csv_filename = "tcgplayer_import_with_prices.csv"
         csv_columns = ["Quantity", "Product Name", "Set Name", "Condition", "Price"]
         
         with open(csv_filename, mode="w", newline="", encoding="utf-8") as csv_file:
@@ -110,4 +130,16 @@ def scrape_portfolio():
         browser_context.close()
 
 if __name__ == "__main__":
-    scrape_portfolio()
+    parser = argparse.ArgumentParser(description="Export a Rare Candy portfolio to CSV.")
+    parser.add_argument("--game", default="pokemon",
+                        help="URL segment of the game to export: pokemon, magicthegathering, lorcana, ...")
+    parser.add_argument("--url", default="https://rarecandy.com/",
+                        help="Page to open, e.g. https://rarecandy.com/profile/<username>?tab=portfolio")
+    parser.add_argument("--headless", action="store_true", help="Run the browser without a window.")
+    parser.add_argument("--auto", action="store_true",
+                        help="Scroll the page automatically instead of waiting for Enter (needs a logged-in session).")
+    parser.add_argument("--session-dir", default="./playwright_session")
+    parser.add_argument("--out", default="tcgplayer_import_with_prices.csv")
+    args = parser.parse_args()
+    scrape_portfolio(game=args.game, url=args.url, headless=args.headless,
+                     session_dir=args.session_dir, auto=args.auto, csv_filename=args.out)
