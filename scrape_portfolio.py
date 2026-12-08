@@ -1,5 +1,6 @@
 import argparse
 import csv
+import re
 import time
 from playwright.sync_api import sync_playwright
 
@@ -89,7 +90,9 @@ def scrape_portfolio(game="pokemon", url="https://rarecandy.com/", headless=Fals
         for item in scraped_items:
             href = item["href"]
             qty = item["quantity"]
-            alt_text = item["alt"]
+            # Rare Candy alt text can read "Sol Ring #263 – Commander 2021 Magic: The Gathering card";
+            # keep only the card name and number.
+            alt_text = re.sub(r"\s+[–-]\s+.*\bcard$", "", item["alt"] or "")
             price = item["price"]
 
             if href:
