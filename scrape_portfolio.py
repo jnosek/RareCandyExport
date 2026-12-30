@@ -49,7 +49,14 @@ def scrape_portfolio(game="pokemon", url="https://rarecandy.com/", headless=Fals
                 const href = link.getAttribute('href');
                 
                 const img = tile.querySelector('img');
-                const altText = img ? img.getAttribute('alt') : '';
+                let altText = img ? (img.getAttribute('alt') || '') : '';
+                // No alt text yet (image still loading): use the tile's own
+                // text, whose first line is the card name, plus its "#number" line.
+                if (!altText.trim()) {
+                    const lines = tile.innerText.split('\\n').map(s => s.trim()).filter(Boolean);
+                    const num = lines.find(l => l.startsWith('#'));
+                    altText = lines.length ? lines[0] + (num ? ' ' + num : '') : '';
+                }
                 
                 // Extract price
                 let price = 0.0;
@@ -90,9 +97,13 @@ def scrape_portfolio(game="pokemon", url="https://rarecandy.com/", headless=Fals
         for item in scraped_items:
             href = item["href"]
             qty = item["quantity"]
-            # Rare Candy alt text can read "Sol Ring #263 – Commander 2021 Magic: The Gathering card";
-            # keep only the card name and number.
-            alt_text = re.sub(r"\s+[–-]\s+.*\bcard$", "", item["alt"] or "")
+            # Rare Candy alt text can read "Sol Ring #263 – Commander 2021 Magic: The Gathering card"
+            # or "Bronzor #061/081 – Abyss Eye Pokémon card (Japanese)"; keep the card name and
+            # number, plus a trailing language tag if there is one.
+            alt_text = (item["alt"] or "").strip()
+            suffix = re.match(r"^(.*?)\s+[–-]\s+.*\bcard\b\s*(\(.*\))?$", alt_text)
+            if suffix:
+                alt_text = suffix.group(1) + (" " + suffix.group(2) if suffix.group(2) else "")
             price = item["price"]
 
             if href:
@@ -101,6 +112,8 @@ def scrape_portfolio(game="pokemon", url="https://rarecandy.com/", headless=Fals
                         unique_cards[href]["Quantity"] = qty
                     if price > unique_cards[href]["Price"]:
                         unique_cards[href]["Price"] = price
+                    if alt_text and not unique_cards[href]["Product Name"]:
+                        unique_cards[href]["Product Name"] = alt_text
                 else:
                     href_parts = href.split("/")
                     set_slug = href_parts[3] if len(href_parts) > 3 else "Unknown Set"
